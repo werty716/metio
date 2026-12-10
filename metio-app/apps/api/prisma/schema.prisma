@@ -1,0 +1,215 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum ChatType {
+  DIRECT
+  GROUP
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum MessageKind {
+  TEXT
+  SYSTEM
+}
+
+enum CallStatus {
+  RINGING
+  ACTIVE
+  ENDED
+  DECLINED
+  MISSED
+}
+
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  passwordHash    String    @map("password_hash")
+  displayName     String    @map("display_name")
+  avatarColor     String    @default("#22D3EE") @map("avatar_color")
+  emailVerifiedAt DateTime? @map("email_verified_at")
+  lastSeenAt      DateTime? @map("last_seen_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  sessions          Session[]
+  emailTokens       EmailToken[]
+  memberships       ChatMember[]
+  messages          Message[]
+  chatsCreated      Chat[]            @relation("ChatCreator")
+  invitesCreated    Invite[]          @relation("InviteCreator")
+  callsInitiated    Call[]            @relation("CallInitiator")
+  pushSubscriptions PushSubscription[]
+  blocksMade        Block[]           @relation("Blocker")
+  blocksReceived    Block[]           @relation("Blocked")
+  reportsMade       Report[]          @relation("Reporter")
+
+  @@map("users")
+}
+
+model Session {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  refreshHash String    @map("refresh_hash")
+  userAgent   String?   @map("user_agent")
+  ip          String?  
+  expiresAt   DateTime  @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model EmailToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  type      String   
+  tokenHash String    @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("email_tokens")
+}
+
+model Chat {
+  id          String   @id @default(uuid())
+  type        ChatType
+  title       String? 
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  createdBy User?        @relation("ChatCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  members   ChatMember[]
+  messages  Message[]
+  invites   Invite[]
+  calls     Call[]
+
+  @@map("chats")
+}
+
+model ChatMember {
+  chatId     String     @map("chat_id")
+  userId     String     @map("user_id")
+  role       MemberRole @default(MEMBER)
+  joinedAt   DateTime   @default(now()) @map("joined_at")
+  lastReadId Int?      @map("last_read_id")
+  mutedUntil DateTime?  @map("muted_until")
+
+  chat Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([chatId, userId])
+  @@index([userId])
+  @@map("chat_members")
+}
+
+model Invite {
+  id          String    @id @default(uuid())
+  chatId      String    @map("chat_id")
+  code        String    @unique
+  createdById String    @map("created_by_id")
+  expiresAt   DateTime? @map("expires_at")
+  maxUses     Int?      @map("max_uses")
+  uses        Int       @default(0)
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  chat      Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  createdBy User @relation("InviteCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@map("invites")
+}
+
+model Message {
+  id          Int         @id @default(autoincrement())
+  clientMsgId String?     @unique @map("client_msg_id")
+  chatId      String      @map("chat_id")
+  senderId    String?     @map("sender_id")
+  kind        MessageKind @default(TEXT)
+  body        String     
+  replyToId   Int?        @map("reply_to_id")
+  editedAt    DateTime?   @map("edited_at")
+  deletedAt   DateTime?   @map("deleted_at")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  chat    Chat      @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  sender  User?     @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  replyTo Message?  @relation("MessageReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies Message[] @relation("MessageReply")
+
+  @@index([chatId, id])
+  @@map("messages")
+}
+
+model Call {
+  id          String     @id @default(uuid())
+  chatId      String     @map("chat_id")
+  initiatorId String     @map("initiator_id")
+  status      CallStatus @default(RINGING)
+  startedAt   DateTime   @default(now()) @map("started_at")
+  answeredAt  DateTime?  @map("answered_at")
+  endedAt     DateTime?  @map("ended_at")
+
+  chat      Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  initiator User @relation("CallInitiator", fields: [initiatorId], references: [id], onDelete: Cascade)
+
+  @@index([chatId, startedAt])
+  @@map("calls")
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  endpoint  String   @unique
+  p256dh    String  
+  auth      String  
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+model Block {
+  blockerId String   @map("blocker_id")
+  blockedId String   @map("blocked_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@map("blocks")
+}
+
+model Report {
+  id         String   @id @default(uuid())
+  reporterId String   @map("reporter_id")
+  targetType String   @map("target_type")
+  targetId   String   @map("target_id")
+  reason     String  
+  status     String   @default("open")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  reporter User @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("reports")
+}

@@ -1,0 +1,34 @@
+{
+  "name": "metio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Metio — web-мессенджер с email-регистрацией, группами и голосовыми звонками 1:1",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run build --workspace @metio/shared && concurrently -n web,api -c cyan,magenta \"npm:dev:web\" \"npm:dev:api\"",
+    "dev:web": "npm run dev --workspace @metio/web",
+    "dev:api": "npm run build --workspace @metio/shared && npm run dev --workspace @metio/api",
+    "build": "npm run build --workspace @metio/shared && npm run build --workspaces --if-present",
+    "typecheck": "npm run build --workspace @metio/shared && npm run typecheck --workspaces --if-present",
+    "db:generate": "npm run db:generate --workspace @metio/api",
+    "db:push": "npm run db:push --workspace @metio/api",
+    "db:migrate": "npm run db:migrate --workspace @metio/api",
+    "db:deploy": "npm run db:deploy --workspace @metio/api",
+    "db:studio": "npm run db:studio --workspace @metio/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "esbuild@0.25.12": true,
+    "prisma@6.19.3": true
+  }
+}

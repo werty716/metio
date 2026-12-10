@@ -1,0 +1,12 @@
+name: metio
+
+# PostgreSQL больше не нужен: база — SQLite-файл рядом с API.
+# Mailpit ловит письма регистрации и сброса пароля в локальной разработке.
+services:
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: metio-mailpit
+    restart: unless-stopped
+    ports:
+      - "8025:8025" # веб-интерфейс
+      - "1025:1025" # SMTP

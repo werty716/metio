@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="metio">
+  <defs>
+    <linearGradient id="metio-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22D3EE" />
+      <stop offset="1" stop-color="#0891B2" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#metio-bg)" />
+  <path
+    d="M124 356V220q0-64 66-64t66 64v136M256 220q0-64 66-64t66 64v136"
+    fill="none"
+    stroke="#04141A"
+    stroke-width="46"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

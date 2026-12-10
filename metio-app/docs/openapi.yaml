@@ -1,0 +1,572 @@
+openapi: 3.0.3
+info:
+  title: metio API
+  version: 0.1.0
+  description: |
+    REST-контракт MVP. WebSocket-события описаны в `packages/shared`
+    и в `docs/architecture.md`.
+
+    Авторизация: access-token в заголовке `Authorization: Bearer <jwt>`,
+    refresh-token — в httpOnly-cookie `metio_rt`.
+
+servers:
+  - url: /api
+    description: Текущий хост (Caddy проксирует /api на API)
+
+tags:
+  - name: auth
+  - name: account
+  - name: chats
+  - name: messages
+  - name: calls
+  - name: system
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      summary: Состояние сервиса
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: metio-api }
+                  version: { type: string, example: 0.1.0 }
+                  db: { type: boolean }
+                  time: { type: string, format: date-time }
+
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Регистрация по email
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, displayName]
+              properties:
+                email: { type: string, format: email, maxLength: 320 }
+                password: { type: string, minLength: 8, maxLength: 128 }
+                displayName: { type: string, minLength: 1, maxLength: 80 }
+                turnstileToken: { type: string, description: 'Нужен только если включена капча' }
+      responses:
+        '201':
+          description: Аккаунт создан, письмо подтверждения отправлено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  devToken: { type: string, description: 'Только вне production' }
+                  devLink: { type: string, description: 'Только вне production' }
+        '409':
+          description: Email уже занят
+        '429':
+          description: Слишком много попыток
+
+  /auth/verify-email:
+    post:
+      tags: [auth]
+      summary: Подтверждение email по токену из письма
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        '200':
+          description: Email подтверждён или уже был подтверждён
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+        '400': { description: Токен недействителен или истёк }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Вход по email и паролю
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Успешный вход
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken: { type: string }
+                  user: { $ref: '#/components/schemas/User' }
+        '401': { description: Неверная пара email/пароль }
+        '403': { description: Email не подтверждён }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Обновление access-token по refresh-cookie
+      security: []
+      responses:
+        '200':
+          description: Новый access-token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken: { type: string }
+                  user: { $ref: '#/components/schemas/User' }
+        '401': { description: Сессия отозвана или истекла }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Завершение текущей сессии
+      responses:
+        '204': { description: Сессия отозвана }
+
+  /auth/password/forgot:
+    post:
+      tags: [auth]
+      summary: Запрос письма для сброса пароля
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '202':
+          description: Письмо отправлено, если аккаунт существует
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  devToken: { type: string, description: 'Только вне production' }
+                  devLink: { type: string, description: 'Только вне production' }
+
+  /auth/password/reset:
+    post:
+      tags: [auth]
+      summary: Установка нового пароля по токену
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, minLength: 8, maxLength: 128 }
+      responses:
+        '200': { description: Пароль изменён, все сессии отозваны }
+        '400': { description: Токен недействителен }
+
+  /me:
+    get:
+      tags: [account]
+      summary: Текущий пользователь
+      responses:
+        '200':
+          description: Профиль
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+    patch:
+      tags: [account]
+      summary: Обновление профиля
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                displayName: { type: string, maxLength: 80 }
+                avatarColor: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+      responses:
+        '200':
+          description: Обновлённый профиль
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+
+  /me/sessions:
+    get:
+      tags: [account]
+      summary: Активные сессии
+      responses:
+        '200':
+          description: Список сессий
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Session' }
+
+  /me/sessions/{sessionId}:
+    delete:
+      tags: [account]
+      summary: Отзыв сессии
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Сессия отозвана }
+
+  /users/search:
+    get:
+      tags: [account]
+      summary: Поиск людей по имени или email
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 80 }
+      responses:
+        '200':
+          description: Найденные пользователи
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/User' }
+
+  /chats:
+    get:
+      tags: [chats]
+      summary: Список чатов пользователя
+      responses:
+        '200':
+          description: Чаты с последним сообщением и непрочитанными
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Chat' }
+    post:
+      tags: [chats]
+      summary: Создать группу или личный чат
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string, enum: [DIRECT, GROUP] }
+                title: { type: string, maxLength: 120 }
+                memberIds:
+                  type: array
+                  items: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Созданный чат
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Chat' }
+        '400': { description: Некорректный состав участников }
+
+  /chats/{chatId}:
+    get:
+      tags: [chats]
+      summary: Чат с участниками
+      parameters:
+        - $ref: '#/components/parameters/chatId'
+      responses:
+        '200':
+          description: Чат
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Chat' }
+        '404': { description: Чат не найден или недоступен }
+
+  /chats/{chatId}/messages:
+    get:
+      tags: [messages]
+      summary: История сообщений (курсорная пагинация)
+      parameters:
+        - $ref: '#/components/parameters/chatId'
+        - name: before
+          in: query
+          description: Вернуть сообщения с id меньше указанного
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Страница сообщений (по возрастанию id)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Message' }
+
+  /chats/{chatId}/read:
+    post:
+      tags: [messages]
+      summary: Отметить чат прочитанным до сообщения
+      parameters:
+        - $ref: '#/components/parameters/chatId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lastReadId]
+              properties:
+                lastReadId: { type: integer, format: int64 }
+      responses:
+        '204': { description: Отметка сохранена }
+
+  /chats/{chatId}/members/{userId}:
+    delete:
+      tags: [chats]
+      summary: Выйти из группы или удалить участника
+      parameters:
+        - $ref: '#/components/parameters/chatId'
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Участник удалён }
+        '403': { description: Недостаточно прав }
+
+  /chats/{chatId}/invites:
+    post:
+      tags: [chats]
+      summary: Создать ссылку-приглашение
+      parameters:
+        - $ref: '#/components/parameters/chatId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expiresInHours: { type: integer, minimum: 1, maximum: 720 }
+                maxUses: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        '201':
+          description: Приглашение
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invite' }
+
+  /invites/{code}:
+    post:
+      tags: [chats]
+      summary: Вступить в группу по коду
+      security: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Чат, в который вступили
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Chat' }
+        '410': { description: Приглашение истекло или исчерпано }
+
+  /calls:
+    get:
+      tags: [calls]
+      summary: История звонков
+      responses:
+        '200':
+          description: Звонки пользователя
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Call' }
+
+  /rtc/config:
+    get:
+      tags: [calls]
+      summary: ICE-серверы для WebRTC
+      description: Конфиг приходит с сервера, чтобы добавить TURN без правок клиента.
+      responses:
+        '200':
+          description: Настройки ICE
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  iceServers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        urls:
+                          oneOf:
+                            - { type: string }
+                            - { type: array, items: { type: string } }
+                        username: { type: string }
+                        credential: { type: string }
+
+  /push/subscribe:
+    post:
+      tags: [account]
+      summary: Сохранить push-подписку
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, keys]
+              properties:
+                endpoint: { type: string, format: uri }
+                keys:
+                  type: object
+                  required: [p256dh, auth]
+                  properties:
+                    p256dh: { type: string }
+                    auth: { type: string }
+      responses:
+        '201': { description: Подписка сохранена }
+
+components:
+  parameters:
+    chatId:
+      name: chatId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        displayName: { type: string }
+        avatarColor: { type: string, example: '#22D3EE' }
+        emailVerified: { type: boolean }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    Session:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        userAgent: { type: string, nullable: true }
+        ip: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        current: { type: boolean }
+
+    ChatMember:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        displayName: { type: string }
+        role: { type: string, enum: [OWNER, ADMIN, MEMBER] }
+        joinedAt: { type: string, format: date-time }
+        lastReadId: { type: integer, format: int64, nullable: true }
+        mutedUntil: { type: string, format: date-time, nullable: true }
+
+    Message:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        chatId: { type: string, format: uuid }
+        senderId: { type: string, format: uuid, nullable: true }
+        kind: { type: string, enum: [TEXT, SYSTEM] }
+        body: { type: string }
+        replyToId: { type: integer, format: int64, nullable: true }
+        editedAt: { type: string, format: date-time, nullable: true }
+        deletedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    Chat:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [DIRECT, GROUP] }
+        title: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        members:
+          type: array
+          items: { $ref: '#/components/schemas/ChatMember' }
+        lastMessage:
+          allOf:
+            - { $ref: '#/components/schemas/Message' }
+          nullable: true
+        unread: { type: integer, minimum: 0 }
+
+    Invite:
+      type: object
+      properties:
+        code: { type: string }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        maxUses: { type: integer, nullable: true }
+        uses: { type: integer }
+
+    Call:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        chatId: { type: string, format: uuid }
+        initiatorId: { type: string, format: uuid }
+        status: { type: string, enum: [RINGING, ACTIVE, ENDED, DECLINED, MISSED] }
+        startedAt: { type: string, format: date-time }
+        answeredAt: { type: string, format: date-time, nullable: true }
+        endedAt: { type: string, format: date-time, nullable: true }
+
+security:
+  - bearerAuth: []
